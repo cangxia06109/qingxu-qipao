@@ -87,7 +87,6 @@
   const MIN_SPEED      = 25;     // 气泡最小速度 px/s
   const STAR_MAX_SPEED = 70;     // 星星最大速度 px/s
   const STAR_MIN_SPEED = 28;     // 星星最小速度 px/s
-  const STEER_RATE     = 1.8;    // 随机转向的跟随速度
   const PHYS_STEP      = 1 / 120; // 物理子步长（秒）：防止高速穿透
   const SOUND_OFFSET   = 36;     // 右上角声音按钮圆心到右边/上边的距离
   const SOUND_RADIUS   = 22;
@@ -152,10 +151,10 @@
       const spot = randomSpot(this.r);
       this.x = spot.x;
       this.y = spot.y;
-      this.tvx = 0; this.tvy = 0; this.wander = 0;
-      pickWander(this, MIN_SPEED, MAX_SPEED);
-      this.vx = this.tvx;
-      this.vy = this.tvy;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = MIN_SPEED + Math.random() * (MAX_SPEED - MIN_SPEED);
+      this.vx = Math.cos(angle) * speed;
+      this.vy = Math.sin(angle) * speed;
 
       this.phase = Math.random() * Math.PI * 2;
       this.age = 0;
@@ -167,29 +166,18 @@
     update(dt) {
       this.age += dt;
       this.scale = Math.min(1, this.scale + dt * 1.8);
-      wanderStep(this, dt, MIN_SPEED, MAX_SPEED);
+      moveStraight(this, dt, MIN_SPEED, MAX_SPEED);
     }
   }
 
-  /* ---------- 物理：随机漂移 + 按实际半径的圆碰撞 ---------- */
-  // 每隔 0.9~3.1 秒换一个随机方向和随机速度，让轨迹像泡泡屏保一样乱飘
-  function pickWander(o, minSpeed, maxSpeed) {
-    o.wander = 0.9 + Math.random() * 2.2;
-    const angle = Math.random() * Math.PI * 2;
-    const speed = minSpeed + Math.random() * (maxSpeed - minSpeed);
-    o.tvx = Math.cos(angle) * speed;
-    o.tvy = Math.sin(angle) * speed;
-  }
-
-  function wanderStep(o, dt, minSpeed, maxSpeed) {
-    o.wander -= dt;
-    if (o.wander <= 0) pickWander(o, minSpeed, maxSpeed);
-    const k = 1 - Math.exp(-dt * STEER_RATE);
-    o.vx += (o.tvx - o.vx) * k;
-    o.vy += (o.tvy - o.vy) * k;
+  /* ---------- 物理：匀速直线 + 按实际半径的圆碰撞 ---------- */
+  // 只走直线：方向只在撞到别的东西、墙或按钮时才会改变
+  function moveStraight(o, dt, minSpeed, maxSpeed) {
     const sp = Math.hypot(o.vx, o.vy);
-    if (sp > maxSpeed && sp > 1e-6) { o.vx *= maxSpeed / sp; o.vy *= maxSpeed / sp; }
-    else if (sp < minSpeed && sp > 1e-6) { o.vx *= minSpeed / sp; o.vy *= minSpeed / sp; }
+    if (sp > 1e-6) {
+      const limited = Math.min(maxSpeed, Math.max(minSpeed, sp));
+      if (limited !== sp) { o.vx *= limited / sp; o.vy *= limited / sp; }
+    }
     o.x += o.vx * dt;
     o.y += o.vy * dt;
   }
@@ -239,8 +227,6 @@
     if (av - bv > 0) {
       a.vx -= (av - bv) * nx; a.vy -= (av - bv) * ny;
       b.vx += (av - bv) * nx; b.vy += (av - bv) * ny;
-      a.wander = 0;   // 撞完换一个新的随机方向
-      b.wander = 0;
     }
   }
 
@@ -260,21 +246,20 @@
     o.y = hy + ny * minDist;
     const vn = o.vx * nx + o.vy * ny;
     if (vn < 0) { o.vx -= 2 * vn * nx; o.vy -= 2 * vn * ny; }
-    o.wander = 0;
   }
 
-  // 撞墙反弹：贴住就转成反向速度（同时翻转随机目标，免得下一帧又往墙里走）
+  // 撞墙反弹：贴住就把对应的速度分量反向
   function keepOnScreen(o) {
     const r = o.radius();
     const isStar = typeof o.index === 'number';
-    // 星星下面还有标签：左右和底部给文字留出位置，别让字被屏幕裁掉
+    // 星星下面还有标签：左右给文字留位置；底部再多留一点，避开提示条
     const side = isStar ? Math.max(r, 28) : r;
-    const bottom = isStar ? o.r + 28 : r;
+    const bottom = isStar ? o.r + 80 : r;
     const maxX = Math.max(side, W - side), maxY = Math.max(r, H - bottom);
-    if (o.x < side) { o.x = side; if (o.vx < 0) o.vx = -o.vx; if (o.tvx < 0) o.tvx = -o.tvx; }
-    if (o.x > maxX) { o.x = maxX; if (o.vx > 0) o.vx = -o.vx; if (o.tvx > 0) o.tvx = -o.tvx; }
-    if (o.y < r) { o.y = r; if (o.vy < 0) o.vy = -o.vy; if (o.tvy < 0) o.tvy = -o.tvy; }
-    if (o.y > maxY) { o.y = maxY; if (o.vy > 0) o.vy = -o.vy; if (o.tvy > 0) o.tvy = -o.tvy; }
+    if (o.x < side) { o.x = side; if (o.vx < 0) o.vx = -o.vx; }
+    if (o.x > maxX) { o.x = maxX; if (o.vx > 0) o.vx = -o.vx; }
+    if (o.y < r) { o.y = r; if (o.vy < 0) o.vy = -o.vy; }
+    if (o.y > maxY) { o.y = maxY; if (o.vy > 0) o.vy = -o.vy; }
   }
 
   function resolveCollisions() {
@@ -304,10 +289,10 @@
       const spot = randomSpot(this.r);
       this.x = spot.x;
       this.y = spot.y;
-      this.tvx = 0; this.tvy = 0; this.wander = 0;
-      pickWander(this, STAR_MIN_SPEED, STAR_MAX_SPEED);
-      this.vx = this.tvx;
-      this.vy = this.tvy;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = STAR_MIN_SPEED + Math.random() * (STAR_MAX_SPEED - STAR_MIN_SPEED);
+      this.vx = Math.cos(angle) * speed;
+      this.vy = Math.sin(angle) * speed;
 
       this.rot = Math.random() * Math.PI * 2;
       this.rotSpeed = (Math.random() - 0.5) * 1.4;
@@ -321,7 +306,7 @@
     update(dt) {
       this.age += dt;
       this.scale = Math.min(1, this.scale + dt * 2.0);
-      wanderStep(this, dt, STAR_MIN_SPEED, STAR_MAX_SPEED);
+      moveStraight(this, dt, STAR_MIN_SPEED, STAR_MAX_SPEED);
       this.rot += this.rotSpeed * dt;
     }
   }

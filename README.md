@@ -35,7 +35,7 @@
 2. 等 **5 秒**，同一类对象重新飘回来
 3. 想玩就玩，想停就停
 
-所有气泡和星星都在整屏自由飘：随机位置、随机方向和速度，每隔一会儿随机转向；碰到彼此、屏幕边缘或右上角小喇叭都会弹开——像小时候的泡泡屏保。右上角的小喇叭可以一键静音。没有分数，没有失败条件。
+所有气泡和星星都在整屏自由飘：随机位置、随机方向和速度，**匀速直线**前进；只有碰到彼此、屏幕边缘或右上角小喇叭时才改变方向——像小时候的泡泡屏保。右上角的小喇叭可以一键静音。没有分数，没有失败条件。
 
 ## 三种使用方式
 
@@ -55,7 +55,7 @@
 
 ### Android 安装包
 
-下载 **[`qingxu-qipao-v1.3.apk`](qingxu-qipao-v1.3.apk)**（约 478 KB，Android 5.0+）
+下载 **[`qingxu-qipao-v1.4.apk`](qingxu-qipao-v1.4.apk)**（约 478 KB，Android 5.0+）
 
 - 传到手机点开，允许「安装未知来源应用」即可；本地自签名，系统提示未知开发者属于正常
 - 不申请任何权限，不联网
@@ -81,7 +81,7 @@
 ```text
 .
 ├── index.html                    # 网页版（单文件，GitHub Pages 入口）
-├── qingxu-qipao-v1.3.apk         # Android 安装包（约 478 KB）
+├── qingxu-qipao-v1.4.apk         # Android 安装包（约 478 KB）
 ├── app-icon.png                  # 1024×1024 图标
 ├── screenshots/
 │   ├── desktop.webp
@@ -95,7 +95,7 @@
 
 ## 想自己改
 
-- **玩法与速度**：都在 `index.html` 顶部的 `TYPES`（三个气泡）、`EMOTIONS`（九颗星）、`RESPAWN_DELAY`（重生延迟，默认 5.0 秒）、`MAX_SPEED` / `MIN_SPEED`、`STAR_MAX_SPEED` / `STAR_MIN_SPEED`、`STEER_RATE`、`PHYS_STEP`
+- **玩法与速度**：都在 `index.html` 顶部的 `TYPES`（三个气泡）、`EMOTIONS`（九颗星）、`RESPAWN_DELAY`（重生延迟，默认 5.0 秒）、`MAX_SPEED` / `MIN_SPEED`、`STAR_MAX_SPEED` / `STAR_MIN_SPEED`、`PHYS_STEP`
 - **配色**：`resize()` 里的 `bgGrad`、`duskGlow`、`violetGlow`
 - **图标**：`app-icon.png`（1024px）；网页里内嵌的 favicon / apple-touch-icon / manifest 图标都由它缩放而来
 - **Android 壳**：`android/` 是完整源码；构建用 Android SDK 34 的 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 手工链，不依赖 Gradle
@@ -104,8 +104,9 @@
 
 | 项目 | 结果 |
 |---|---|
-| 桌面浏览器渲染 | 通过（Edge 1280×764，v1.3 实际画面已查看） |
+| 桌面浏览器渲染 | 通过（Edge 1280×764，v1.4 实际画面已查看） |
 | 物理与重生 | Node 模拟 60 秒（390×844、1280×764、20fps）：最大穿透 0px、越界 0、标签裁切 0；4.8s 未重生、5.05s 已重生 |
+| 直线轨迹 | 单气泡隔离 60 秒：速度漂移 0、8 次方向变化全部发生在贴墙/撞按钮时 |
 | 点击音效 | 桌面 Edge 已确认发声；触屏在 pointerup / touchend / click 再解锁（未在鸿蒙真机复测） |
 | 静音按钮 | 通过（「关闭声音 / 打开声音」状态与图标同步切换） |
 | APK 签名 | v1 / v2 / v3 均通过 |
@@ -115,6 +116,7 @@
 
 ## 更新记录
 
+- **v1.4**：轨迹改成匀速直线，去掉定时随机转向；方向只在碰撞（彼此、屏幕边缘、声音按钮）后改变
 - **v1.3**：碰撞重做（去掉 16px/26px 留白、按实际半径圆碰撞、所有对象互相弹开、1/120s 子步防穿透）；重生延迟 3 秒 → 5 秒；取消 3×3 格约束，气泡和星星全屏随机轨迹
 - **v1.2**：修触屏设备点击无声——在 `pointerup` / `touchend` / `click` 时再解锁 AudioContext，取消静音时直接复位主音量；APK 版本 1.2
 - **v1.1**：点击音效（气泡「啵」+ 星星「叮」）与右上角静音按钮；APK 版本同步到 1.1
