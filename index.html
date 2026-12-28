@@ -18,10 +18,41 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #fbe0d2; }
   canvas { display: block; touch-action: none; -webkit-tap-highlight-color: transparent; }
   * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #sound {
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    width: 40px; height: 40px; padding: 0; margin: 0;
+    display: grid; place-items: center;
+    border: 1px solid rgba(255,255,255,0.70);
+    border-radius: 50%;
+    background: rgba(255,250,246,0.42);
+    color: rgba(84,58,92,0.72);
+    cursor: pointer; z-index: 10;
+    touch-action: manipulation;
+    transition: background .18s, transform .12s;
+  }
+  #sound:hover { background: rgba(255,250,246,0.66); }
+  #sound:active { transform: scale(0.93); }
+  #sound:focus-visible { outline: 2px solid rgba(140,108,220,0.75); outline-offset: 2px; }
+  #sound svg { display: block; pointer-events: none; }
+  #sound .icon-off { display: none; }
+  #sound.muted .icon-on { display: none; }
+  #sound.muted .icon-off { display: block; }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
+<button id="sound" type="button" aria-label="关闭声音" aria-pressed="true" title="关闭声音">
+  <svg class="icon-on" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" fill="currentColor"/>
+    <path d="M15.4 9a4.4 4.4 0 0 1 0 6M18 6.4a8.2 8.2 0 0 1 0 11.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>
+  <svg class="icon-off" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" fill="currentColor"/>
+    <path d="M15.8 9.6l4.6 4.8M20.4 9.6l-4.6 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>
+</button>
 
 <script>
 (() => {
@@ -196,6 +227,18 @@
         const vn = b.vx * nx + b.vy * ny;
         if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
       }
+      // 右上角的声音按钮也占地方，气泡绕开它
+      const hx = W - 36, hy = 36;
+      const hdx = b.x - hx, hdy = b.y - hy;
+      const hdist = Math.hypot(hdx, hdy) || 1e-6;
+      const hMin = b.radius() + 30;
+      if (hdist < hMin) {
+        const hnx = hdx / hdist, hny = hdy / hdist;
+        b.x = hx + hnx * hMin;
+        b.y = hy + hny * hMin;
+        const hv = b.vx * hnx + b.vy * hny;
+        if (hv < 0) { b.vx -= 2 * hv * hnx; b.vy -= 2 * hv * hny; }
+      }
       const pad = b.radius() + 8;
       b.x = Math.min(Math.max(b.x, pad), W - pad);
       b.y = Math.min(Math.max(b.y, pad), H - pad);
@@ -211,7 +254,7 @@
     let minX = col * cellW + padX;
     let maxX = (col + 1) * cellW - padX;
     if (minX > maxX) { minX = maxX = (col + 0.5) * cellW; }
-    let minY = row * cellH + s.r + 14;
+    let minY = row * cellH + s.r + (row === 0 ? 60 : 14);   // 顶行给右上角声音按钮留位
     let maxY = Math.min((row + 1) * cellH - s.r - 42, H - s.r - 80);
     if (maxY < minY) maxY = minY;
     return { minX, maxX, minY, maxY };
@@ -511,6 +554,124 @@
     ctx.restore();
   }
 
+  /* ---------- 音效：Web Audio 实时合成，不依赖音频文件 ---------- */
+  // 九颗星对应 C 大调五声音阶的九个音；三种气泡各有一个稍低的起始音
+  const STAR_NOTES = [523.25, 587.33, 659.25, 783.99, 880, 1046.50, 1174.66, 1318.51, 1567.98];
+  const BUBBLE_NOTES = [300, 345, 392];
+  const MASTER_GAIN = 0.9;
+  const soundBtn = document.getElementById('sound');
+  let audio = null;
+  let master = null;
+  let noiseBuf = null;
+  let muted = false;
+
+  function ensureAudio() {
+    if (muted) return null;
+    if (!audio) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try {
+        audio = new AC();
+        master = audio.createGain();
+        master.gain.value = MASTER_GAIN;
+        master.connect(audio.destination);
+        const n = Math.max(1, Math.floor(audio.sampleRate * 0.06));
+        noiseBuf = audio.createBuffer(1, n, audio.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < n; i++) {
+          const k = 1 - i / n;
+          data[i] = (Math.random() * 2 - 1) * k * k;
+        }
+      } catch (err) {
+        audio = null; master = null; noiseBuf = null;
+        return null;
+      }
+    }
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+    return audio;
+  }
+
+  function softEnvelope(gainNode, t0, peak, attack, decay) {
+    gainNode.gain.setValueAtTime(0.0001, t0);
+    gainNode.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  }
+
+  // 气泡：音调下坠的短促“啵”
+  function playBubble(typeIndex) {
+    const ac = ensureAudio();
+    if (!ac) return;
+    const t0 = ac.currentTime + 0.005;
+    const base = (BUBBLE_NOTES[typeIndex] || 345) * (0.96 + Math.random() * 0.08);
+
+    const osc = ac.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, t0);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.28, t0 + 0.13);
+    const g = ac.createGain();
+    softEnvelope(g, t0, 0.34, 0.006, 0.16);
+    osc.connect(g).connect(master);
+    osc.start(t0);
+    osc.stop(t0 + 0.2);
+
+    // 一小撮带通噪声，做出“破”的那一下空气感
+    const noise = ac.createBufferSource();
+    noise.buffer = noiseBuf;
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = base * 3.2;
+    bp.Q.value = 1.3;
+    const ng = ac.createGain();
+    ng.gain.setValueAtTime(0.16, t0);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.055);
+    noise.connect(bp).connect(ng).connect(master);
+    noise.start(t0);
+    noise.stop(t0 + 0.07);
+  }
+
+  // 星星：每颗有自己的音高，短促透亮的“叮”
+  function playStar(index) {
+    const ac = ensureAudio();
+    if (!ac) return;
+    const t0 = ac.currentTime + 0.005;
+    const f = STAR_NOTES[((index % STAR_NOTES.length) + STAR_NOTES.length) % STAR_NOTES.length];
+    const parts = [
+      { ratio: 1,    gain: 0.22,  decay: 0.55 },
+      { ratio: 2,    gain: 0.07,  decay: 0.32 },
+      { ratio: 2.76, gain: 0.05,  decay: 0.22 },
+      { ratio: 5.4,  gain: 0.022, decay: 0.12 },
+    ];
+    for (const p of parts) {
+      const o = ac.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f * p.ratio;
+      const g = ac.createGain();
+      softEnvelope(g, t0, p.gain, 0.004, p.decay);
+      o.connect(g).connect(master);
+      o.start(t0);
+      o.stop(t0 + p.decay + 0.04);
+    }
+  }
+
+  function setMuted(next) {
+    muted = next;
+    if (!muted) {
+      ensureAudio();
+      if (audio && master) master.gain.setTargetAtTime(MASTER_GAIN, audio.currentTime, 0.02);
+    } else if (audio && master) {
+      master.gain.setTargetAtTime(0.0001, audio.currentTime, 0.02);
+    }
+    soundBtn.classList.toggle('muted', muted);
+    soundBtn.setAttribute('aria-pressed', muted ? 'false' : 'true');
+    soundBtn.setAttribute('aria-label', muted ? '打开声音' : '关闭声音');
+    soundBtn.title = muted ? '打开声音' : '关闭声音';
+  }
+
+  soundBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMuted(!muted);
+  });
+
   /* ---------- 交互 ---------- */
   canvas.addEventListener('pointerdown', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -521,6 +682,7 @@
       const s = emotionStars[i];
       const hitR = Math.max(s.r * 1.5, 32);
       if (Math.hypot(x - s.x, y - s.y) <= hitR) {
+        playStar(s.index);
         popStar(s);
         emotionStars.splice(i, 1);
         return;
@@ -530,6 +692,7 @@
     for (let i = bubbles.length - 1; i >= 0; i--) {
       const b = bubbles[i];
       if (Math.hypot(x - b.x, y - b.y) <= b.radius()) {
+        playBubble(TYPES.indexOf(b.type));
         popBubble(b);
         bubbles.splice(i, 1);
         return;
