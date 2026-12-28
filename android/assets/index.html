@@ -82,9 +82,15 @@
     { key: 'peace',      label: '平和',     rgb: [ 62, 156, 222] },
   ];
 
-  const RESPAWN_DELAY = 3.0;   // 爆掉后停顿多久再重生（秒）
-  const MAX_SPEED     = 60;    // 气泡最大速度 px/s
-  const MIN_SPEED     = 25;    // 气泡最小速度 px/s
+  const RESPAWN_DELAY  = 5.0;    // 爆掉后停顿多久再重生（秒）
+  const MAX_SPEED      = 60;     // 气泡最大速度 px/s
+  const MIN_SPEED      = 25;     // 气泡最小速度 px/s
+  const STAR_MAX_SPEED = 70;     // 星星最大速度 px/s
+  const STAR_MIN_SPEED = 28;     // 星星最小速度 px/s
+  const STEER_RATE     = 1.8;    // 随机转向的跟随速度
+  const PHYS_STEP      = 1 / 120; // 物理子步长（秒）：防止高速穿透
+  const SOUND_OFFSET   = 36;     // 右上角声音按钮圆心到右边/上边的距离
+  const SOUND_RADIUS   = 22;
   // =====================
 
   const bubbles = [];
@@ -127,14 +133,11 @@
     violetGlow.addColorStop(1, 'rgba(186,168,246,0)');
 
     for (const b of bubbles) {
-      b.x = Math.min(Math.max(b.x, b.r + 8), W - b.r - 8);
-      b.y = Math.min(Math.max(b.y, b.r + 8), H - b.r - 8);
+      keepOnScreen(b);
     }
 
     for (const s of emotionStars) {
-      const bb = starBounds(s);
-      s.x = Math.min(Math.max(s.x, bb.minX), bb.maxX);
-      s.y = Math.min(Math.max(s.y, bb.minY), bb.maxY);
+      keepOnScreen(s);
     }
   }
   window.addEventListener('resize', resize);
@@ -146,14 +149,13 @@
       const base = Math.min(W, H) * 0.105;
       this.r = Math.max(52, Math.min(88, base)) * (0.9 + Math.random() * 0.2);
 
-      const pad = this.r + 24;
-      this.x = pad + Math.random() * Math.max(1, W - pad * 2);
-      this.y = pad + Math.random() * Math.max(1, H - pad * 2);
-
-      const a = Math.random() * Math.PI * 2;
-      const s = 32 + Math.random() * 16;
-      this.vx = Math.cos(a) * s;
-      this.vy = Math.sin(a) * s;
+      const spot = randomSpot(this.r);
+      this.x = spot.x;
+      this.y = spot.y;
+      this.tvx = 0; this.tvy = 0; this.wander = 0;
+      pickWander(this, MIN_SPEED, MAX_SPEED);
+      this.vx = this.tvx;
+      this.vy = this.tvy;
 
       this.phase = Math.random() * Math.PI * 2;
       this.age = 0;
@@ -165,100 +167,131 @@
     update(dt) {
       this.age += dt;
       this.scale = Math.min(1, this.scale + dt * 1.8);
-
-      this.vx += (Math.random() - 0.5) * 45 * dt;
-      this.vy += (Math.random() - 0.5) * 45 * dt;
-
-      const damp = Math.exp(-dt * 0.7);
-      this.vx *= damp;
-      this.vy *= damp;
-
-      const sp = Math.hypot(this.vx, this.vy) || 1e-6;
-      if (sp > MAX_SPEED)      { this.vx *= MAX_SPEED / sp; this.vy *= MAX_SPEED / sp; }
-      else if (sp < MIN_SPEED) { this.vx *= MIN_SPEED / sp; this.vy *= MIN_SPEED / sp; }
-
-      this.x += this.vx * dt;
-      this.y += this.vy * dt;
-
-      const pad = this.radius() + 8;
-      if (this.x < pad)     { this.x = pad;     this.vx =  Math.abs(this.vx); }
-      if (this.x > W - pad) { this.x = W - pad; this.vx = -Math.abs(this.vx); }
-      if (this.y < pad)     { this.y = pad;     this.vy =  Math.abs(this.vy); }
-      if (this.y > H - pad) { this.y = H - pad; this.vy = -Math.abs(this.vy); }
+      wanderStep(this, dt, MIN_SPEED, MAX_SPEED);
     }
+  }
+
+  /* ---------- 物理：随机漂移 + 按实际半径的圆碰撞 ---------- */
+  // 每隔 0.9~3.1 秒换一个随机方向和随机速度，让轨迹像泡泡屏保一样乱飘
+  function pickWander(o, minSpeed, maxSpeed) {
+    o.wander = 0.9 + Math.random() * 2.2;
+    const angle = Math.random() * Math.PI * 2;
+    const speed = minSpeed + Math.random() * (maxSpeed - minSpeed);
+    o.tvx = Math.cos(angle) * speed;
+    o.tvy = Math.sin(angle) * speed;
+  }
+
+  function wanderStep(o, dt, minSpeed, maxSpeed) {
+    o.wander -= dt;
+    if (o.wander <= 0) pickWander(o, minSpeed, maxSpeed);
+    const k = 1 - Math.exp(-dt * STEER_RATE);
+    o.vx += (o.tvx - o.vx) * k;
+    o.vy += (o.tvy - o.vy) * k;
+    const sp = Math.hypot(o.vx, o.vy);
+    if (sp > maxSpeed && sp > 1e-6) { o.vx *= maxSpeed / sp; o.vy *= maxSpeed / sp; }
+    else if (sp < minSpeed && sp > 1e-6) { o.vx *= minSpeed / sp; o.vy *= minSpeed / sp; }
+    o.x += o.vx * dt;
+    o.y += o.vy * dt;
+  }
+
+  // 随机出生点：不压到其他对象，也不压在声音按钮上
+  function randomSpot(r) {
+    const margin = r + 8;
+    const spanX = Math.max(1, W - margin * 2);
+    const spanY = Math.max(1, H - margin * 2);
+    let x = margin + Math.random() * spanX;
+    let y = margin + Math.random() * spanY;
+    for (let tries = 0; tries < 40; tries++) {
+      x = margin + Math.random() * spanX;
+      y = margin + Math.random() * spanY;
+      let ok = true;
+      for (const b of bubbles) {
+        if (Math.hypot(x - b.x, y - b.y) < r + b.r + 6) { ok = false; break; }
+      }
+      if (ok) for (const s of emotionStars) {
+        if (Math.hypot(x - s.x, y - s.y) < r + s.r + 6) { ok = false; break; }
+      }
+      if (ok) {
+        const hx = W - SOUND_OFFSET, hy = SOUND_OFFSET;
+        if (Math.hypot(x - hx, y - hy) < r + SOUND_RADIUS + 4) ok = false;
+      }
+      if (ok) break;
+    }
+    return { x, y };
+  }
+
+  // 两个圆：圆心距离小于「实际半径之和」才算相撞；推开并交换法向速度
+  function collidePair(a, b) {
+    let dx = b.x - a.x, dy = b.y - a.y;
+    let dist = Math.hypot(dx, dy);
+    const minDist = a.radius() + b.radius();
+    if (dist >= minDist) return;
+    if (dist < 1e-4) {
+      const ang = Math.random() * Math.PI * 2;
+      dx = Math.cos(ang); dy = Math.sin(ang); dist = 1;
+    }
+    const nx = dx / dist, ny = dy / dist;
+    const overlap = minDist - dist;
+    a.x -= nx * overlap * 0.5; a.y -= ny * overlap * 0.5;
+    b.x += nx * overlap * 0.5; b.y += ny * overlap * 0.5;
+    const av = a.vx * nx + a.vy * ny;
+    const bv = b.vx * nx + b.vy * ny;
+    if (av - bv > 0) {
+      a.vx -= (av - bv) * nx; a.vy -= (av - bv) * ny;
+      b.vx += (av - bv) * nx; b.vy += (av - bv) * ny;
+      a.wander = 0;   // 撞完换一个新的随机方向
+      b.wander = 0;
+    }
+  }
+
+  // 右上角的声音按钮也是个实心圆障碍：气泡和星星都会绕过它
+  function collideSoundButton(o) {
+    const hx = W - SOUND_OFFSET, hy = SOUND_OFFSET;
+    let dx = o.x - hx, dy = o.y - hy;
+    let dist = Math.hypot(dx, dy);
+    const minDist = o.radius() + SOUND_RADIUS;
+    if (dist >= minDist) return;
+    if (dist < 1e-4) {
+      const ang = Math.random() * Math.PI * 2;
+      dx = Math.cos(ang); dy = Math.sin(ang); dist = 1;
+    }
+    const nx = dx / dist, ny = dy / dist;
+    o.x = hx + nx * minDist;
+    o.y = hy + ny * minDist;
+    const vn = o.vx * nx + o.vy * ny;
+    if (vn < 0) { o.vx -= 2 * vn * nx; o.vy -= 2 * vn * ny; }
+    o.wander = 0;
+  }
+
+  // 撞墙反弹：贴住就转成反向速度（同时翻转随机目标，免得下一帧又往墙里走）
+  function keepOnScreen(o) {
+    const r = o.radius();
+    const isStar = typeof o.index === 'number';
+    // 星星下面还有标签：左右和底部给文字留出位置，别让字被屏幕裁掉
+    const side = isStar ? Math.max(r, 28) : r;
+    const bottom = isStar ? o.r + 28 : r;
+    const maxX = Math.max(side, W - side), maxY = Math.max(r, H - bottom);
+    if (o.x < side) { o.x = side; if (o.vx < 0) o.vx = -o.vx; if (o.tvx < 0) o.tvx = -o.tvx; }
+    if (o.x > maxX) { o.x = maxX; if (o.vx > 0) o.vx = -o.vx; if (o.tvx > 0) o.tvx = -o.tvx; }
+    if (o.y < r) { o.y = r; if (o.vy < 0) o.vy = -o.vy; if (o.tvy < 0) o.tvy = -o.tvy; }
+    if (o.y > maxY) { o.y = maxY; if (o.vy > 0) o.vy = -o.vy; if (o.tvy > 0) o.tvy = -o.tvy; }
   }
 
   function resolveCollisions() {
     for (let i = 0; i < bubbles.length; i++) {
-      for (let j = i + 1; j < bubbles.length; j++) {
-        const a = bubbles[i], b = bubbles[j];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy) || 1e-6;
-        const minDist = a.radius() + b.radius() + 16;
-        if (dist >= minDist) continue;
-
-        const nx = dx / dist, ny = dy / dist;
-        const overlap = (minDist - dist) / 2;
-        a.x -= nx * overlap; a.y -= ny * overlap;
-        b.x += nx * overlap; b.y += ny * overlap;
-
-        const av = a.vx * nx + a.vy * ny;
-        const bv = b.vx * nx + b.vy * ny;
-        if (av - bv > 0) {
-          a.vx += (bv - av) * nx; a.vy += (bv - av) * ny;
-          b.vx += (av - bv) * nx; b.vy += (av - bv) * ny;
-        }
-      }
+      for (let j = i + 1; j < bubbles.length; j++) collidePair(bubbles[i], bubbles[j]);
     }
-  }
-
-  // 气泡绕开星星，留出标签的高度，不互相压字
-  function resolveStarAvoidance() {
-    for (const b of bubbles) {
-      for (const s of emotionStars) {
-        const dx = b.x - s.x, dy = b.y - s.y;
-        const dist = Math.hypot(dx, dy) || 1e-6;
-        const minDist = b.radius() + s.r + 26;
-        if (dist >= minDist) continue;
-        const nx = dx / dist, ny = dy / dist;
-        b.x = s.x + nx * minDist;
-        b.y = s.y + ny * minDist;
-        const vn = b.vx * nx + b.vy * ny;
-        if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
-      }
-      // 右上角的声音按钮也占地方，气泡绕开它
-      const hx = W - 36, hy = 36;
-      const hdx = b.x - hx, hdy = b.y - hy;
-      const hdist = Math.hypot(hdx, hdy) || 1e-6;
-      const hMin = b.radius() + 30;
-      if (hdist < hMin) {
-        const hnx = hdx / hdist, hny = hdy / hdist;
-        b.x = hx + hnx * hMin;
-        b.y = hy + hny * hMin;
-        const hv = b.vx * hnx + b.vy * hny;
-        if (hv < 0) { b.vx -= 2 * hv * hnx; b.vy -= 2 * hv * hny; }
-      }
-      const pad = b.radius() + 8;
-      b.x = Math.min(Math.max(b.x, pad), W - pad);
-      b.y = Math.min(Math.max(b.y, pad), H - pad);
+    for (const b of bubbles) for (const s of emotionStars) collidePair(b, s);
+    for (let i = 0; i < emotionStars.length; i++) {
+      for (let j = i + 1; j < emotionStars.length; j++) collidePair(emotionStars[i], emotionStars[j]);
     }
+    for (const b of bubbles) collideSoundButton(b);
+    for (const s of emotionStars) collideSoundButton(s);
+    for (const b of bubbles) keepOnScreen(b);
+    for (const s of emotionStars) keepOnScreen(s);
   }
 
   /* ---------- 九类情绪星星 ---------- */
-  // 每颗星只在属于自己的 3×3 格子里漂，手机上也不会挤成一团
-  function starBounds(s) {
-    const cellW = W / 3, cellH = H / 3;
-    const col = s.index % 3, row = Math.floor(s.index / 3) % 3;
-    const padX = s.r + 10;
-    let minX = col * cellW + padX;
-    let maxX = (col + 1) * cellW - padX;
-    if (minX > maxX) { minX = maxX = (col + 0.5) * cellW; }
-    let minY = row * cellH + s.r + (row === 0 ? 60 : 14);   // 顶行给右上角声音按钮留位
-    let maxY = Math.min((row + 1) * cellH - s.r - 42, H - s.r - 80);
-    if (maxY < minY) maxY = minY;
-    return { minX, maxX, minY, maxY };
-  }
-
   class EmotionStar {
     constructor(type, index) {
       this.type = type;
@@ -268,22 +301,13 @@
       const base = Math.max(14, Math.min(22, Math.min(W, H) * 0.024)) * Math.SQRT2;
       this.r = base * (0.88 + Math.random() * 0.24);
 
-      const col = index % 3;
-      const row = Math.floor(index / 3) % 3;
-      const cellW = W / 3;
-      const cellH = H / 3;
-
-      this.x = cellW * (col + 0.5) + (Math.random() - 0.5) * cellW * 0.45;
-      this.y = cellH * (row + 0.5) + (Math.random() - 0.5) * cellH * 0.45;
-
-      const bb = starBounds(this);
-      this.x = Math.min(Math.max(this.x, bb.minX), bb.maxX);
-      this.y = Math.min(Math.max(this.y, bb.minY), bb.maxY);
-
-      const a = Math.random() * Math.PI * 2;
-      const s = 32 + Math.random() * 24;
-      this.vx = Math.cos(a) * s;
-      this.vy = Math.sin(a) * s;
+      const spot = randomSpot(this.r);
+      this.x = spot.x;
+      this.y = spot.y;
+      this.tvx = 0; this.tvy = 0; this.wander = 0;
+      pickWander(this, STAR_MIN_SPEED, STAR_MAX_SPEED);
+      this.vx = this.tvx;
+      this.vy = this.tvy;
 
       this.rot = Math.random() * Math.PI * 2;
       this.rotSpeed = (Math.random() - 0.5) * 1.4;
@@ -297,28 +321,7 @@
     update(dt) {
       this.age += dt;
       this.scale = Math.min(1, this.scale + dt * 2.0);
-
-      this.vx += (Math.random() - 0.5) * 36 * dt;
-      this.vy += (Math.random() - 0.5) * 36 * dt;
-
-      const damp = Math.exp(-dt * 0.6);
-      this.vx *= damp;
-      this.vy *= damp;
-
-      const sp = Math.hypot(this.vx, this.vy) || 1e-6;
-      const MAX = 70, MIN = 28;
-      if (sp > MAX)      { this.vx *= MAX / sp; this.vy *= MAX / sp; }
-      else if (sp < MIN) { this.vx *= MIN / sp; this.vy *= MIN / sp; }
-
-      this.x += this.vx * dt;
-      this.y += this.vy * dt;
-
-      const bb = starBounds(this);
-      if (this.x < bb.minX) { this.x = bb.minX; this.vx =  Math.abs(this.vx); }
-      if (this.x > bb.maxX) { this.x = bb.maxX; this.vx = -Math.abs(this.vx); }
-      if (this.y < bb.minY) { this.y = bb.minY; this.vy =  Math.abs(this.vy); }
-      if (this.y > bb.maxY) { this.y = bb.maxY; this.vy = -Math.abs(this.vy); }
-
+      wanderStep(this, dt, STAR_MIN_SPEED, STAR_MAX_SPEED);
       this.rot += this.rotSpeed * dt;
     }
   }
@@ -733,11 +736,14 @@
       }
     }
 
-    for (const b of bubbles) b.update(dt);
-    resolveCollisions();
-    resolveStarAvoidance();
-
-    for (const s of emotionStars) s.update(dt);
+    // 物理子步：把一帧拆成 ~1/120s 的小步，防止高速时互相穿透
+    const steps = Math.max(1, Math.ceil(dt / PHYS_STEP));
+    const h = dt / steps;
+    for (let k = 0; k < steps; k++) {
+      for (const b of bubbles) b.update(h);
+      for (const s of emotionStars) s.update(h);
+      resolveCollisions();
+    }
 
     for (const p of particles) p.update(dt);
     for (let i = particles.length - 1; i >= 0; i--) {
