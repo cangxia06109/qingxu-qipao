@@ -55,7 +55,7 @@
 
 ### Android 安装包
 
-下载 **[`qingxu-qipao-v1.1.apk`](qingxu-qipao-v1.1.apk)**（约 474 KB，Android 5.0+）
+下载 **[`qingxu-qipao-v1.2.apk`](qingxu-qipao-v1.2.apk)**（约 474 KB，Android 5.0+）
 
 - 传到手机点开，允许「安装未知来源应用」即可；本地自签名，系统提示未知开发者属于正常
 - 不申请任何权限，不联网
@@ -81,7 +81,7 @@
 ```text
 .
 ├── index.html                    # 网页版（单文件，GitHub Pages 入口）
-├── qingxu-qipao-v1.1.apk         # Android 安装包（约 474 KB）
+├── qingxu-qipao-v1.2.apk         # Android 安装包（约 474 KB）
 ├── app-icon.png                  # 1024×1024 图标
 ├── screenshots/
 │   ├── desktop.webp
@@ -106,7 +106,7 @@
 |---|---|
 | 桌面浏览器渲染 | 通过（Edge，1680×922 视口截图） |
 | 手机竖屏布局 | 通过（390×844 / 415×899 视口检查） |
-| 点击音效 | Web Audio 合成；Edge 里点击气泡/星星后出现发声指示 |
+| 点击音效 | 桌面 Edge 已确认发声；触屏在 pointerup / touchend / click 再解锁（未在鸿蒙真机复测） |
 | 静音按钮 | 通过（「关闭声音 / 打开声音」状态与图标同步切换） |
 | APK 签名 | v1 / v2 / v3 均通过 |
 | APK 对齐与资源 | `zipalign -c 4` 通过；`resources.arsc` 未压缩且 4 字节对齐 |
@@ -115,6 +115,7 @@
 
 ## 更新记录
 
+- **v1.2**：修触屏设备点击无声——在 `pointerup` / `touchend` / `click` 时再解锁 AudioContext，取消静音时直接复位主音量；APK 版本 1.2
 - **v1.1**：点击音效（气泡「啵」+ 星星「叮」）与右上角静音按钮；APK 版本同步到 1.1
 - **v1.0**：首个版本
 

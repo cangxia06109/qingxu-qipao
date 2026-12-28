@@ -53,7 +53,6 @@
     <path d="M15.8 9.6l4.6 4.8M20.4 9.6l-4.6 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
   </svg>
 </button>
-
 <script>
 (() => {
   'use strict';
@@ -655,11 +654,12 @@
 
   function setMuted(next) {
     muted = next;
-    if (!muted) {
-      ensureAudio();
-      if (audio && master) master.gain.setTargetAtTime(MASTER_GAIN, audio.currentTime, 0.02);
-    } else if (audio && master) {
-      master.gain.setTargetAtTime(0.0001, audio.currentTime, 0.02);
+    if (!muted) ensureAudio();
+    if (audio && master) {
+      const now = audio.currentTime;
+      master.gain.cancelScheduledValues(now);
+      if (muted) master.gain.setTargetAtTime(0.0001, now, 0.02);
+      else master.gain.setValueAtTime(MASTER_GAIN, now);
     }
     soundBtn.classList.toggle('muted', muted);
     soundBtn.setAttribute('aria-pressed', muted ? 'false' : 'true');
@@ -670,6 +670,16 @@
   soundBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     setMuted(!muted);
+  });
+
+  // 触屏上 pointerdown 常常不算激活手势；在 pointerup / touchend / click 时再解锁一次
+  function unlockAudio() {
+    if (muted) return;
+    if (!audio) { ensureAudio(); return; }
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  }
+  ['pointerup', 'touchend', 'click', 'keydown'].forEach((evt) => {
+    window.addEventListener(evt, unlockAudio, { passive: true });
   });
 
   /* ---------- 交互 ---------- */
