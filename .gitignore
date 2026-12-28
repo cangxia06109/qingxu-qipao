@@ -1,0 +1,8 @@
+# local signing keys
+keystore/
+*.jks
+*.keystore
+
+# build artifacts
+android/build/
+_phone-preview.html
